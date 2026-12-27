@@ -33,6 +33,11 @@ dotnet build "$PSScriptRoot\ThumbnailHandler\FCAD3DViewer.ThumbnailHandler.cspro
 if ($LASTEXITCODE) { throw "Viewer build failed" }
 
 $exePath = Join-Path $outDir "FCAD3DViewer.exe"
+if ($env:FCAD_ARTIFACT_METADATA -or $env:FCAD_ARTIFACT_DLIB) {
+    foreach ($name in 'FCAD3DViewer.exe','FCAD3DViewer.ThumbnailHandler.dll','FCAD3DViewer.ThumbnailHandler.comhost.dll') {
+        & "$PSScriptRoot\Sign-Publisher.ps1" -Path (Join-Path $outDir $name)
+    }
+}
 Write-Host "`nBuilt: $exePath" -ForegroundColor Green
 
 if ($Install) {
