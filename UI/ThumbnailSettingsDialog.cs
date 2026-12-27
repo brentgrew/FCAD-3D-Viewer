@@ -56,8 +56,8 @@ public sealed class ThumbnailSettingsDialog : Form
 
         var desc = new Label
         {
-            Text = "Customize the color of 3D model preview icons in Windows Explorer\n" +
-                   "and refresh or pre-generate thumbnails for your model folders.",
+            Text = "Models keep their colors. Choose a color for uncolored files.\n" +
+                   "You may need to restart your PC for all icon changes to take effect.",
             ForeColor = DarkTheme.TextMuted,
             Location = new Point(16, 40),
             Size = new Size(438, 38)
@@ -144,7 +144,7 @@ public sealed class ThumbnailSettingsDialog : Form
 
         _enableIcons = new CheckBox
         {
-            Text = "Enable Explorer thumbnails and interactive Preview pane",
+            Text = "Enable Explorer thumbnails",
             Location = new Point(16, 254),
             AutoSize = true,
             Checked = WindowsFileAssociation.ThumbnailsEnabled(),
@@ -263,16 +263,24 @@ public sealed class ThumbnailSettingsDialog : Form
 
         try
         {
-            await Task.Run(() =>
+            _cts?.Dispose();
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+            var color = _selectedColor;
+            int updated = await Task.Run(() =>
             {
-                WindowsFileAssociation.SetThumbnailColor(_selectedColor);
+                WindowsFileAssociation.SetThumbnailColor(color);
                 WindowsFileAssociation.SetThumbnails(enabled);
+                if (!enabled) return 0;
+                int count = WindowsFileAssociation.RefreshOpenFolders(token);
+                WindowsFileAssociation.QueueCacheRefresh();
+                return count;
             });
 
             _lblStatus.ForeColor = Color.FromArgb(120, 215, 145);
             _lblStatus.Text = enabled
-                ? "Enabled. Refresh older icons with Create Icons for Folder."
-                : "Color saved. Explorer previews disabled.";
+                ? $"Refreshed {updated} icons in open folders. Other cached models refresh in the background."
+                : "Color saved. Explorer thumbnails disabled.";
         }
         catch (Exception ex)
         {
@@ -314,10 +322,12 @@ public sealed class ThumbnailSettingsDialog : Form
 
         try
         {
+            if (!_enableIcons.Checked) throw new InvalidOperationException("Enable thumbnails first.");
+            bool changed = WindowsFileAssociation.GetThumbnailColor().ToArgb() != _selectedColor.ToArgb()
+                || !WindowsFileAssociation.ThumbnailsEnabled();
             WindowsFileAssociation.SetThumbnailColor(_selectedColor);
-
-            if (!_enableIcons.Checked) throw new InvalidOperationException("Enable previews first.");
             WindowsFileAssociation.SetThumbnails(true);
+            if (changed) WindowsFileAssociation.QueueCacheRefresh();
             int generated = await Task.Run(() =>
                 WindowsFileAssociation.GenerateThumbnailsForFolder(
                     folder,

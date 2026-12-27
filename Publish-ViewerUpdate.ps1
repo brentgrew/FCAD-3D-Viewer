@@ -1,4 +1,4 @@
-param([string]$SigningBackup,[string]$Website = (Join-Path $PSScriptRoot '..\FantasyCAD\website'))
+param([string]$SigningBackup,[switch]$UseSignedBuild,[string]$Website = (Join-Path $PSScriptRoot '..\FantasyCAD\website'))
 $ErrorActionPreference='Stop'
 if ($PSVersionTable.PSEdition -eq 'Desktop') {
     Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
@@ -13,7 +13,18 @@ try {
         throw 'This Windows account does not hold the pinned viewer signing key.'
     }
     }
-    & .\Publish.ps1
+    if ($UseSignedBuild) {
+        # Package the same signed components used by the already-built installer.
+        foreach ($file in 'FCAD3DViewer.exe','FCAD3DViewer.ThumbnailHandler.dll','FCAD3DViewer.ThumbnailHandler.comhost.dll') {
+            $sig = Get-AuthenticodeSignature -LiteralPath (Resolve-Path "publish\$file").Path
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
+                $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'Printed Fire LLC') {
+                throw "Expected a timestamped Printed Fire LLC signature on $file"
+            }
+        }
+    } else {
+        & .\Publish.ps1
+    }
     $target = Join-Path (Resolve-Path $Website).Path 'updates\viewer'
     New-Item -ItemType Directory -Force $target | Out-Null
     Copy-Item Assets\FCAD3DViewer.ico publish\FCAD-Logo.ico -Force

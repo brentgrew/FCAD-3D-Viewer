@@ -58,6 +58,7 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "--disable-thumbnails"; Flags: ru
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register"; Flags: runhidden waituntilterminated; Check: ShouldRegisterBoth
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-defaults"; Flags: runhidden waituntilterminated; Check: ShouldRegisterDefaultsOnly
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-thumbnails"; Flags: runhidden waituntilterminated; Check: ShouldRegisterThumbnailsOnly
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--refresh-cached-models"; Flags: runhidden nowait; Check: ShouldEnableIcons
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -264,7 +265,7 @@ begin
   ChkPreviewIcons.Top := TopY;
   ChkPreviewIcons.Width := OptionsPage.SurfaceWidth;
   ChkPreviewIcons.Height := ScaleY(22);
-  ChkPreviewIcons.Caption := 'Enable Explorer thumbnails and interactive 3D Preview pane';
+  ChkPreviewIcons.Caption := 'Enable Explorer thumbnails';
   ChkPreviewIcons.Checked := True;
   if RegQueryDWordValue(HKCU, 'Software\FCAD3DViewer', 'ThumbnailColor', Previous) then
   begin
@@ -278,7 +279,7 @@ begin
   LblColorSection.Parent := OptionsPage.Surface;
   LblColorSection.Left := ScaleX(18);
   LblColorSection.Top := TopY;
-  LblColorSection.Caption := '3D Preview Icon Color:';
+  LblColorSection.Caption := 'Color for uncolored models:';
   LblColorSection.Font.Style := [fsBold];
   TopY := TopY + ScaleY(22);
 
@@ -338,9 +339,9 @@ begin
   LblColorNote.Left := ScaleX(18);
   LblColorNote.Top := TopY;
   LblColorNote.Width := OptionsPage.SurfaceWidth - ScaleX(18);
-  LblColorNote.Height := ScaleY(36);
+  LblColorNote.Height := ScaleY(48);
   LblColorNote.WordWrap := True;
-  LblColorNote.Caption := 'You can change the 3D preview icon color at any time later inside FCAD 3D Viewer (3D Explorer Thumbnail Icons settings).';
+  LblColorNote.Caption := 'Models keep their own colors. You may need to restart your computer for all icon changes to take effect.';
 
   UpdateColorUI();
   UpdateColorControlsEnabled();

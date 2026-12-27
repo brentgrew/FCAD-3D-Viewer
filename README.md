@@ -1,6 +1,6 @@
 # FCAD 3D Viewer
 
-A lightweight, GPU-accelerated Windows 3D model viewer built with C# / .NET 10 and OpenGL 3.3 Core — complete with Windows Explorer 3D thumbnail icons and an interactive 3D Preview Pane.
+A lightweight, GPU-accelerated Windows 3D model viewer built with C# / .NET 10 and OpenGL 3.3 Core — complete with Windows Explorer 3D thumbnail icons.
 
 ## Features
 - **Supported 3D Formats:**
@@ -12,9 +12,7 @@ A lightweight, GPU-accelerated Windows 3D model viewer built with C# / .NET 10 a
   - **glTF 2.0** (`.glb`, `.gltf`) — Binary GLB and JSON glTF with node hierarchy, materials, and vertex colors
 - **Windows Explorer 3D Thumbnail Icons:**
   - High-speed CPU software rasterizer with 2x SSAA and 3-point studio lighting renders crisp 3D file icons directly in Explorer.
-  - Customizable icon color (presets + custom color picker) configurable during setup or anytime later inside the app.
-- **Interactive Explorer Preview Pane (`Alt+P`):**
-  - Orbit, zoom, and pan 3D models directly inside Windows Explorer's Preview Pane without even opening the app.
+  - Embedded model colors with a customizable fallback color (presets + custom color picker) configurable during setup or anytime later inside the app.
 - **Performance Highlights:**
   - **Zero idle CPU/GPU usage:** renders on demand only when the camera or settings change.
   - **Instant parsing:** zero-allocation `Span<byte>` / `MemoryMarshal` parsers load 200,000-triangle binary STLs in ~16 ms.
@@ -26,7 +24,7 @@ A lightweight, GPU-accelerated Windows 3D model viewer built with C# / .NET 10 a
 Run **`FCAD3DViewer-Setup-1.0.0.exe`**. The installer:
 1. Checks for the **Microsoft .NET 10.0 Windows Desktop Runtime (x64)** and automatically downloads and installs it if missing.
 2. Lets you choose whether to make **FCAD 3D Viewer** the default viewer for supported 3D formats.
-3. Lets you enable **Windows Explorer 3D preview icons** and the **interactive 3D Preview Pane**.
+3. Lets you enable **Windows Explorer 3D preview icons**.
 4. Includes a **color picker** for 3D preview icons (which you can also change anytime later in-app).
 
 ### Build from Source
@@ -46,9 +44,9 @@ To compile the Windows installer:
 ```
 
 ### CLI Registration Flags
-- `FCAD3DViewer.exe --register` — registers default viewer file associations + 3D Explorer icons & interactive Preview Pane
+- `FCAD3DViewer.exe --register` — registers default viewer file associations + 3D Explorer icons
 - `FCAD3DViewer.exe --register-defaults` — registers default viewer file associations only
-- `FCAD3DViewer.exe --register-thumbnails` — registers 3D Explorer icons & interactive Preview Pane only
+- `FCAD3DViewer.exe --register-thumbnails` — registers 3D Explorer icons only
 - `FCAD3DViewer.exe --unregister` — removes all FCAD 3D Viewer registry entries
 
 ## Controls & Shortcuts
@@ -69,11 +67,3 @@ To compile the Windows installer:
 | **`B`** | Toggle Bounding Box |
 | **`O`** | Toggle Orthographic / Perspective |
 | **`Z`** | Toggle Z-Up / Y-Up orientation |
-
-### Windows Explorer Preview Pane (`Alt+P`)
-| Input | Action |
-|---|---|
-| **Left-Drag** | Orbit 3D model |
-| **Scroll Wheel** | Zoom in / out |
-| **Right-Drag** | Pan |
-| **Double-Click** | Reset view |

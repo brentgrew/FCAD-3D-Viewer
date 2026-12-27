@@ -40,9 +40,11 @@ public interface IThumbnailProvider
 public sealed class ModelThumbnailProvider : IInitializeWithStream, IInitializeWithFile, IThumbnailProvider
 {
     public const string ClsidString = "A47E5C8B-9F2D-4C1E-8B3A-6D1F2E4C9A71";
-    private const long MaxFileBytes = 32L * 1024 * 1024; // Keep folder browsing separate from full preview loads
+    private const long MaxFileBytes = 32L * 1024 * 1024;
 
     private byte[]? _data;
+    private IStream? _stream;
+    private string? _path;
     private string? _extensionHint;
 
     public void Initialize(IStream pstream, uint grfMode)
@@ -51,7 +53,8 @@ public sealed class ModelThumbnailProvider : IInitializeWithStream, IInitializeW
         {
             pstream.Stat(out STATSTG stat, 1 /* STATFLAG_NONAME */);
             long size = stat.cbSize;
-            if (size <= 0 || size > MaxFileBytes)
+            if (size > MaxFileBytes) { _stream = pstream; return; }
+            if (size <= 0)
                 return;
 
             var buffer = new byte[size];
@@ -93,7 +96,8 @@ public sealed class ModelThumbnailProvider : IInitializeWithStream, IInitializeW
             if (string.IsNullOrEmpty(pszFilePath) || !File.Exists(pszFilePath))
                 return;
             var fi = new FileInfo(pszFilePath);
-            if (fi.Length <= 0 || fi.Length > MaxFileBytes)
+            if (fi.Length > MaxFileBytes) { _path = pszFilePath; return; }
+            if (fi.Length <= 0)
                 return;
             _extensionHint = fi.Extension;
             _data = File.ReadAllBytes(pszFilePath);
@@ -110,28 +114,31 @@ public sealed class ModelThumbnailProvider : IInitializeWithStream, IInitializeW
         pdwAlpha = WTS_ALPHATYPE.WTSAT_UNKNOWN;
 
         byte[]? data = _data;
-        if (data is null || data.Length == 0)
+        if (data is null && _stream == null && _path == null)
             Marshal.ThrowExceptionForHR(unchecked((int)0x80004005)); // E_FAIL
 
         try
         {
             int size = (int)Math.Clamp(cx, 32, 256);
-            // Sample large binary STL files before expanding triangles into vertex buffers.
-            if (data!.Length > 84 + 50000 * 50 && BitConverter.ToUInt32(data,80) * 50L + 84 == data.Length)
+            byte[] bgra;
+            if (_stream != null || _path != null)
             {
-                var sample = new byte[84 + 50000 * 50];
-                Buffer.BlockCopy(data,0,sample,0,80);
-                BitConverter.TryWriteBytes(sample.AsSpan(80),50000);
-                int count = (data.Length - 84) / 50;
-                for (int i=0; i<50000; i++)
-                    Buffer.BlockCopy(data,84+(int)((long)i*count/50000)*50,sample,84+i*50,50);
-                data = sample;
+                using var file = _path == null ? null : File.OpenRead(_path);
+                var source = new StlBlocks(file, _stream);
+                bgra = SoftwareRenderer.RenderBgra(null, true, size, source.Buffer, source);
             }
-            var (mesh, isZUp) = StreamModelLoader.LoadFromBytes(data!, _extensionHint);
-            if (mesh.TriangleCount == 0)
-                Marshal.ThrowExceptionForHR(unchecked((int)0x80004005));
-
-            byte[] bgra = SoftwareRenderer.RenderBgra(mesh, isZUp, size);
+            else if (data!.Length > 84 && BitConverter.ToUInt32(data, 80) * 50L + 84 == data.Length)
+            {
+                bgra = SoftwareRenderer.RenderBgra(null, true, size, data);
+            }
+            else
+            {
+                if (data.Length > 32 * 1024 * 1024)
+                    throw new InvalidDataException("Model exceeds thumbnail limit.");
+                var (mesh, isZUp) = StreamModelLoader.LoadFromBytes(data, _extensionHint);
+                if (mesh.TriangleCount == 0) throw new InvalidDataException("Empty mesh.");
+                bgra = SoftwareRenderer.RenderBgra(mesh, isZUp, size);
+            }
             phbmp = CreateArgbBitmap(size, size, bgra);
             if (phbmp == IntPtr.Zero)
                 Marshal.ThrowExceptionForHR(unchecked((int)0x80004005));
@@ -145,7 +152,8 @@ public sealed class ModelThumbnailProvider : IInitializeWithStream, IInitializeW
         }
         finally
         {
-            // Release memory immediately after rendering
+            _stream = null;
+            _path = null;
             _data = null;
         }
     }

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 using FCAD3DViewer.Models;
 using Microsoft.Win32;
@@ -33,7 +34,7 @@ internal static class SoftwareRenderer
         return DefaultThumbTint;
     }
 
-    public static byte[] RenderBgra(MeshData mesh, bool isZUp, int outSize)
+    public static byte[] RenderBgra(MeshData? mesh, bool isZUp, int outSize, byte[]? binaryStl = null, StlBlocks? blocks = null)
     {
         Vector3 thumbTint = LoadConfiguredTint();
         outSize = Math.Clamp(outSize, 32, 512);
@@ -44,7 +45,7 @@ internal static class SoftwareRenderer
         const float yaw = 38f * (MathF.PI / 180f);
         const float pitch = 26f * (MathF.PI / 180f);
 
-        byte[] fb = RenderCore(mesh, isZUp, w, h, yaw, pitch, zoom: 1f, panX: 0f, panY: 0f, thumbTint, fillBackground: false);
+        byte[] fb = RenderCore(mesh, isZUp, w, h, yaw, pitch, thumbTint, binaryStl, blocks);
 
         if (ss == 1)
             return fb;
@@ -79,60 +80,19 @@ internal static class SoftwareRenderer
         return output;
     }
 
-    public static byte[] RenderViewportBgra(
-        MeshData mesh,
-        bool isZUp,
-        int width,
-        int height,
-        float yawRad,
-        float pitchRad,
-        float zoom,
-        float panX,
-        float panY)
-    {
-        width = Math.Clamp(width, 32, 2048);
-        height = Math.Clamp(height, 32, 2048);
-        Vector3 thumbTint = LoadConfiguredTint();
-        return RenderCore(mesh, isZUp, width, height, yawRad, pitchRad, zoom, panX, panY, thumbTint, fillBackground: true);
-    }
-
     private static byte[] RenderCore(
-        MeshData mesh,
+        MeshData? mesh,
         bool isZUp,
         int w,
         int h,
         float yaw,
         float pitch,
-        float zoom,
-        float panX,
-        float panY,
         Vector3 thumbTint,
-        bool fillBackground)
+        byte[]? binaryStl = null, StlBlocks? blocks = null)
     {
-        int vertCount = mesh.VertexCount;
-        int triCount = mesh.TriangleCount;
+        int triCount = mesh?.TriangleCount ?? blocks?.Count ?? (binaryStl!.Length - 84) / 50;
+        int vertCount = mesh?.VertexCount ?? triCount * 3;
         var fb = new byte[w * h * 4];
-
-        if (fillBackground)
-        {
-            // Subtle dark studio vertical gradient
-            for (int y = 0; y < h; y++)
-            {
-                float t = h > 1 ? (float)y / (h - 1) : 0f;
-                byte r = (byte)(36 - t * 12);
-                byte g = (byte)(40 - t * 13);
-                byte b = (byte)(48 - t * 15);
-                int row = y * w * 4;
-                for (int x = 0; x < w; x++)
-                {
-                    int p = row + x * 4;
-                    fb[p] = b;
-                    fb[p + 1] = g;
-                    fb[p + 2] = r;
-                    fb[p + 3] = 255;
-                }
-            }
-        }
 
         if (vertCount == 0 || triCount == 0)
             return fb;
@@ -155,20 +115,25 @@ internal static class SoftwareRenderer
         Vector3 l3 = Vector3.Normalize(-viewDir * 0.55f + up * 0.75f);                // Rim
         Vector3 h1 = Vector3.Normalize(l1 + viewDir);
 
-        var verts = mesh.Vertices;
-        Vector3 center = mesh.Center;
+        var verts = mesh?.Vertices ?? Array.Empty<float>();
+        Vector3 center = mesh?.Center ?? Vector3.Zero;
+
+        // Each binary STL facet stores a 12-byte normal, three positions and two attribute bytes.
+        // Read positions in place so a million facets need no expanded vertex array.
+        Vector3 Position(int i) => binaryStl != null
+            ? MemoryMarshal.Read<Vector3>(binaryStl.AsSpan(i, 12))
+            : new Vector3(verts[i], verts[i + 1], verts[i + 2]);
 
         float scale, midU, midV;
-        if (!fillBackground)
         {
             // Tightly fit 2D orthographic bounds for static thumbnails
             float minU = float.MaxValue, maxU = float.MinValue;
             float minV = float.MaxValue, maxV = float.MinValue;
-            for (int i = 0; i < verts.Length; i += MeshData.FloatsPerVertex)
+            for (int i = 0; i < vertCount; i++)
             {
-                float px = verts[i] - center.X;
-                float py = verts[i + 1] - center.Y;
-                float pz = verts[i + 2] - center.Z;
+                int offset = binaryStl != null ? (blocks?.Offset(i / 3) ?? (96 + i / 3 * 50)) + i % 3 * 12 : i * MeshData.FloatsPerVertex;
+                Vector3 pos = Position(offset) - center;
+                float px = pos.X, py = pos.Y, pz = pos.Z;
                 float u = px * right.X + py * right.Y + pz * right.Z;
                 float v = px * up.X + py * up.Y + pz * up.Z;
                 if (u < minU) minU = u;
@@ -184,31 +149,32 @@ internal static class SoftwareRenderer
             midU = (minU + maxU) * 0.5f;
             midV = (minV + maxV) * 0.5f;
         }
-        else
-        {
-            // Use bounding sphere radius so orbiting never jumps in scale
-            float radius = MathF.Max(mesh.BoundingRadius, 1e-5f);
-            scale = (Math.Min(w, h) * 0.42f * Math.Clamp(zoom, 0.2f, 10f)) / radius;
-            midU = 0f;
-            midV = 0f;
-        }
 
-        float halfW = w * 0.5f + panX;
-        float halfH = h * 0.5f + panY;
+        float halfW = w * 0.5f;
+        float halfH = h * 0.5f;
 
         var zb = new float[w * h];
         Array.Fill(zb, float.NegativeInfinity);
 
-        bool useVertexColors = fillBackground && mesh.HasVertexColors;
-        uint[]? indices = mesh.Indices;
+        int header = binaryStl == null ? -1 : blocks?.ColorHeader ?? binaryStl.AsSpan(0, 80).IndexOf("COLOR="u8);
+        Vector3 objectColor = blocks?.ObjectColor ?? (header is >= 0 and <= 70
+            ? new Vector3(binaryStl![header+6], binaryStl[header+7], binaryStl[header+8]) / 255f : thumbTint);
+        bool useVertexColors = mesh?.HasVertexColors == true;
+        uint[]? indices = mesh?.Indices;
 
         long start = Environment.TickCount64;
         for (int t = 0; t < triCount; t++)
         {
-            if (!fillBackground && (t & 255) == 0 && Environment.TickCount64 - start > 180)
+            if ((t & 255) == 0 && Environment.TickCount64 - start > (blocks == null ? 1200 : 4000))
                 throw new TimeoutException("Thumbnail render budget exceeded.");
             int o0, o1, o2;
-            if (indices is not null)
+            if (binaryStl != null)
+            {
+                o0 = blocks?.Offset(t) ?? (96 + t * 50);
+                o1 = o0 + 12;
+                o2 = o1 + 12;
+            }
+            else if (indices is not null)
             {
                 o0 = (int)indices[t * 3] * MeshData.FloatsPerVertex;
                 o1 = (int)indices[t * 3 + 1] * MeshData.FloatsPerVertex;
@@ -226,10 +192,12 @@ internal static class SoftwareRenderer
                 o2 = o1 + MeshData.FloatsPerVertex;
             }
 
-            float p0x = verts[o0] - center.X, p0y = verts[o0 + 1] - center.Y, p0z = verts[o0 + 2] - center.Z;
-            float p1x = verts[o1] - center.X, p1y = verts[o1 + 1] - center.Y, p1z = verts[o1 + 2] - center.Z;
-            float p2x = verts[o2] - center.X, p2y = verts[o2 + 1] - center.Y, p2z = verts[o2 + 2] - center.Z;
-
+            Vector3 p0 = Position(o0) - center;
+            float p0x = p0.X, p0y = p0.Y, p0z = p0.Z;
+            Vector3 p1 = Position(o1) - center;
+            float p1x = p1.X, p1y = p1.Y, p1z = p1.Z;
+            Vector3 p2 = Position(o2) - center;
+            float p2x = p2.X, p2y = p2.Y, p2z = p2.Z;
             float x0 = halfW + (p0x * right.X + p0y * right.Y + p0z * right.Z - midU) * scale;
             float y0 = halfH - (p0x * up.X + p0y * up.Y + p0z * up.Z - midV) * scale;
             float z0 = p0x * viewDir.X + p0y * viewDir.Y + p0z * viewDir.Z;
@@ -246,10 +214,10 @@ internal static class SoftwareRenderer
             if (MathF.Abs(area) < 1e-4f)
                 continue;
 
-            int minX = Math.Max(0, (int)MathF.Floor(MathF.Min(x0, MathF.Min(x1, x2))));
-            int maxX = Math.Min(w - 1, (int)MathF.Ceiling(MathF.Max(x0, MathF.Max(x1, x2))));
-            int minY = Math.Max(0, (int)MathF.Floor(MathF.Min(y0, MathF.Min(y1, y2))));
-            int maxY = Math.Min(h - 1, (int)MathF.Ceiling(MathF.Max(y0, MathF.Max(y1, y2))));
+            int minX = Math.Max(0, (int)MathF.Ceiling(MathF.Min(x0, MathF.Min(x1, x2)) - 0.5f));
+            int maxX = Math.Min(w - 1, (int)MathF.Floor(MathF.Max(x0, MathF.Max(x1, x2)) - 0.5f));
+            int minY = Math.Max(0, (int)MathF.Ceiling(MathF.Min(y0, MathF.Min(y1, y2)) - 0.5f));
+            int maxY = Math.Min(h - 1, (int)MathF.Floor(MathF.Max(y0, MathF.Max(y1, y2)) - 0.5f));
             if (minX > maxX || minY > maxY)
                 continue;
 
@@ -291,6 +259,18 @@ internal static class SoftwareRenderer
                 baseR = (verts[o0 + 6] + verts[o1 + 6] + verts[o2 + 6]) * (1f / 3f);
                 baseG = (verts[o0 + 7] + verts[o1 + 7] + verts[o2 + 7]) * (1f / 3f);
                 baseB = (verts[o0 + 8] + verts[o1 + 8] + verts[o2 + 8]) * (1f / 3f);
+            }
+            else if (binaryStl != null)
+            {
+                int attr = BitConverter.ToUInt16(binaryStl, o0 + 36);
+                bool magics = header is >= 0 and <= 70;
+                var color = objectColor;
+                if (((attr & 0x8000) != 0) != magics)
+                {
+                    int low = attr & 31, high = (attr >> 10) & 31;
+                    color = new Vector3(magics ? low : high, (attr >> 5) & 31, magics ? high : low) / 31f;
+                }
+                (baseR, baseG, baseB) = (color.X, color.Y, color.Z);
             }
             else
             {

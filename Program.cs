@@ -9,6 +9,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--refresh-cached-models"])
+        {
+            try { WindowsFileAssociation.RefreshCachedModels(); return 0; }
+            catch (Exception) { return 1; } // Background maintenance must never show a crash dialog.
+        }
+
         // CLI support for silent file association & thumbnail registration/unregistration
         if (args.Length > 0)
         {

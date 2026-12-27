@@ -15,7 +15,6 @@ public static class WindowsFileAssociation
     private const string ThumbnailHandlerIid = "{E357FCCD-A995-4576-B01F-234630154E96}";
     private const string PreviewClsid = "{B58F6D9C-1A3E-4B2F-9C4D-7E2F3A5B8C82}";
     private const string PreviewHandlerIid = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-    private const string PrevHostAppId = "{6d2b5079-2f0b-48dd-ab7f-97cec514d30b}";
 
     [DllImport("shell32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     private static extern void SHChangeNotify(uint wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
@@ -25,12 +24,46 @@ public static class WindowsFileAssociation
 
     public static string GetExecutablePath() => ViewerUpdater.StableExe;
 
+    // Remove only this application's old preview registrations on upgrades.
+    private static bool RemoveOldPreview()
+    {
+        bool changed = false;
+        foreach (var ext in ModelLoader.SupportedExtensions)
+        foreach (var name in new[] { ext, GetProgId(ext) })
+        {
+            using var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{name}\ShellEx\{PreviewHandlerIid}", true);
+            if (!string.Equals(key?.GetValue(null) as string, PreviewClsid, StringComparison.OrdinalIgnoreCase)) continue;
+            key!.DeleteValue("", false);
+            changed = true;
+        }
+        Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{PreviewClsid}", false);
+        using var handlers = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers", true);
+        handlers?.DeleteValue(PreviewClsid, false);
+        return changed;
+    }
+
+    // Let Explorer compose the badge independently of embedded model colors.
+    private static bool UpdateThumbnailBadges()
+    {
+        bool changed = false;
+        string resource = $"{GetExecutablePath()},0";
+        foreach (string ext in ModelLoader.SupportedExtensions)
+        {
+            using var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{GetProgId(ext)}", true);
+            if (key == null || Equals(key.GetValue("TypeOverlay"), resource)) continue;
+            key.SetValue("TypeOverlay", resource, RegistryValueKind.String);
+            changed = true;
+        }
+        return changed;
+    }
+
     internal static void UpdateHandlerPaths()
     {
         // Update our COM servers only. Do not re-enable disabled file types or change defaults.
         var path=Path.Combine(AppContext.BaseDirectory,"FCAD3DViewer.ThumbnailHandler.comhost.dll");
-        bool changed=false;
-        foreach(var id in new[]{ThumbnailClsid,PreviewClsid})
+        bool changed = RemoveOldPreview();
+        changed |= UpdateThumbnailBadges();
+        foreach(var id in new[]{ThumbnailClsid})
         {
             using var key=Registry.CurrentUser.OpenSubKey($@"Software\Classes\CLSID\{id}\InprocServer32",true);
             if(key?.GetValue(null) is string old && !string.Equals(old,path,StringComparison.OrdinalIgnoreCase)
@@ -85,6 +118,7 @@ public static class WindowsFileAssociation
         string logo = Path.Combine(Path.GetDirectoryName(exePath)!,"FCAD-Logo.ico");
         string iconVal = File.Exists(logo) ? $"\"{logo}\",0" : $"\"{exePath}\",0";
 
+        RemoveOldPreview();
         var extList = extensions.Select(NormalizeExt).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (extList.Count == 0)
             return;
@@ -121,7 +155,7 @@ public static class WindowsFileAssociation
             }
         }
 
-        // 3. Register COM Thumbnail Provider & Interactive Preview Pane Handler
+        // 3. Register COM Thumbnail Provider
         string? exeDir = AppContext.BaseDirectory;
         string? comHostPath = exeDir is not null ? Path.Combine(exeDir, "FCAD3DViewer.ThumbnailHandler.comhost.dll") : null;
         bool hasThumbHandler = registerThumbnails && comHostPath is not null && File.Exists(comHostPath);
@@ -136,20 +170,6 @@ public static class WindowsFileAssociation
                 inproc.SetValue("ThreadingModel", "Both");
             }
 
-            // Interactive Explorer Preview Pane (Alt+P) via prevhost.exe
-            using (var prevClsidKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\CLSID\{PreviewClsid}"))
-            {
-                prevClsidKey.SetValue(null, "FCAD 3D Viewer Interactive 3D Preview");
-                prevClsidKey.SetValue("AppID", PrevHostAppId);
-                using var inproc = prevClsidKey.CreateSubKey("InprocServer32");
-                inproc.SetValue(null, comHostPath!);
-                inproc.SetValue("ThreadingModel", "Apartment");
-            }
-
-            using (var prevHandlers = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers"))
-            {
-                prevHandlers.SetValue(PreviewClsid, "FCAD 3D Viewer Interactive 3D Preview");
-            }
         }
 
         // 4. Register each ProgID and bind extension in HKCU\Software\Classes
@@ -169,8 +189,6 @@ public static class WindowsFileAssociation
                 {
                     using (var shellex = progKey.CreateSubKey($@"ShellEx\{ThumbnailHandlerIid}"))
                         shellex.SetValue(null, ThumbnailClsid);
-                    using (var prevShellex = progKey.CreateSubKey($@"ShellEx\{PreviewHandlerIid}"))
-                        prevShellex.SetValue(null, PreviewClsid);
                 }
             }
 
@@ -187,12 +205,11 @@ public static class WindowsFileAssociation
                 {
                     using (var shellex = extKey.CreateSubKey($@"ShellEx\{ThumbnailHandlerIid}"))
                         shellex.SetValue(null, ThumbnailClsid);
-                    using (var prevShellex = extKey.CreateSubKey($@"ShellEx\{PreviewHandlerIid}"))
-                        prevShellex.SetValue(null, PreviewClsid);
                 }
             }
         }
 
+        UpdateThumbnailBadges();
         NotifyShell();
     }
 
@@ -307,6 +324,7 @@ public static class WindowsFileAssociation
 
     public static void SetThumbnails(bool enabled)
     {
+        RemoveOldPreview();
         if (enabled)
         {
             Register(ModelLoader.SupportedExtensions, false, true);
@@ -358,8 +376,13 @@ public static class WindowsFileAssociation
                 try
                 {
                     // WTS_FORCEEXTRACTION replaces only this file's cached thumbnail.
-                    cache.GetThumbnail(item, 256, 4, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-                    generated++;
+                    cache.GetThumbnail(item, 256, 4, out var bitmap, IntPtr.Zero, IntPtr.Zero);
+                    if (bitmap != IntPtr.Zero)
+                    {
+                        Marshal.Release(bitmap);
+                        NotifyItem(0x2000, 0x0005, file, IntPtr.Zero); // UPDATEITEM, PATHW
+                        generated++;
+                    }
                 }
                 finally { Marshal.Release(item); }
             }
@@ -369,19 +392,164 @@ public static class WindowsFileAssociation
             }
         }
 
-        NotifyShell();
+        if (generated > 0)
+        {
+            // Explorer may retain old image-list entries even after successful extraction.
+            // Refresh only views in the regenerated tree, once per window.
+            try
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application", true)!)!;
+                string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath));
+                foreach (dynamic view in shell.Windows())
+                {
+                    try
+                    {
+                        if (!Uri.TryCreate((string)view.LocationURL, UriKind.Absolute, out Uri? uri)
+                            || !uri.IsFile || uri.IsUnc) continue;
+                        string path = Path.TrimEndingDirectorySeparator(uri.LocalPath);
+                        string relative = Path.GetRelativePath(root, path);
+                        if (relative == "." || (includeSubfolders && !Path.IsPathRooted(relative)
+                            && relative != ".." && !relative.StartsWith(@"..\", StringComparison.Ordinal)))
+                            view.Refresh();
+                    }
+                    catch (COMException) { } // Window closed while the cache was updating.
+                }
+            }
+            catch (COMException) { } // Explorer may be restarting.
+        }
         return generated;
     }
 
     [ComImport, Guid("F676C15D-596A-4CE2-8234-33996F445DB1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IThumbnailCache
     {
-        void GetThumbnail(IntPtr item, uint size, uint flags, IntPtr bitmap, IntPtr cacheFlags, IntPtr id);
+        void GetThumbnail(IntPtr item, uint size, uint flags, out IntPtr bitmap, IntPtr cacheFlags, IntPtr id);
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void SHCreateItemFromParsingName(
         string path, IntPtr context, ref Guid iid, out IntPtr item);
+
+    [DllImport("shell32.dll", EntryPoint = "SHChangeNotify", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern void NotifyItem(uint eventId, uint flags, string path, IntPtr unused);
+
+    public static void QueueCacheRefresh()
+    {
+        using var worker = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--refresh-cached-models")
+        {
+            UseShellExecute = false, CreateNoWindow = true
+        });
+    }
+
+    internal static void RefreshCachedModels()
+    {
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
+        // Serialize overlapping applies. An older pass yields when the color changes.
+        using var gate = new Mutex(false, @"Local\FCAD3DViewer.ThumbnailRefresh");
+        try { gate.WaitOne(); } catch (AbandonedMutexException) { }
+        try
+        {
+            if (!ThumbnailsEnabled()) return;
+            var tint = GetThumbnailColor();
+            var roots = DriveInfo.GetDrives()
+                .Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
+                .Select(d => d.RootDirectory.FullName);
+            RefreshCachedRoots(roots, () => ThumbnailsEnabled() && GetThumbnailColor() == tint);
+        }
+        finally { gate.ReleaseMutex(); }
+    }
+
+    internal static int RefreshCachedRoots(IEnumerable<string> roots, Func<bool> current)
+    {
+        var cache = (IThumbnailCache)Activator.CreateInstance(Type.GetTypeFromCLSID(
+            new Guid("50EF4544-AC9F-4A8E-B21B-8A26180DB13F"), true)!)!;
+        Guid iid = new("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+        var options = new EnumerationOptions
+        {
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System
+        };
+        int refreshed = 0;
+        long nextCheck = 0;
+        try
+        {
+            foreach (var root in roots)
+            {
+                var pending = new Stack<string>();
+                pending.Push(root);
+                while (pending.TryPop(out var directory))
+                {
+                    try
+                    {
+                        foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos("*", options))
+                        {
+                            if (Environment.TickCount64 >= nextCheck)
+                            {
+                                if (!current()) return refreshed;
+                                nextCheck = Environment.TickCount64 + 500;
+                            }
+                            if (entry is DirectoryInfo)
+                            {
+                                if (!entry.FullName.Equals(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase))
+                                    pending.Push(entry.FullName);
+                                continue;
+                            }
+                            if (!ModelLoader.IsSupported(entry.Name)) continue;
+                            try
+                            {
+                                SHCreateItemFromParsingName(entry.FullName, IntPtr.Zero, ref iid, out var item);
+                                try
+                                {
+                                    // WTS_INCACHEONLY. Avoid opening or rendering uncached models.
+                                    cache.GetThumbnail(item, 32, 1, out var existing, IntPtr.Zero, IntPtr.Zero);
+                                    if (existing == IntPtr.Zero) continue;
+                                    Marshal.Release(existing);
+                                    cache.GetThumbnail(item, 256, 4, out var replacement, IntPtr.Zero, IntPtr.Zero);
+                                    if (replacement == IntPtr.Zero) continue;
+                                    Marshal.Release(replacement);
+                                    NotifyItem(0x2000, 0x2005, entry.FullName, IntPtr.Zero);
+                                    refreshed++;
+                                }
+                                finally { Marshal.Release(item); }
+                            }
+                            catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException) { }
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
+            return refreshed;
+        }
+        finally { Marshal.ReleaseComObject(cache); }
+    }
+
+    // Prioritize visible folders before background cache maintenance.
+    public static int RefreshOpenFolders(CancellationToken ct)
+    {
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application", true)!)!;
+        foreach (dynamic window in shell.Windows())
+        {
+            try
+            {
+                if (!Uri.TryCreate((string)window.LocationURL, UriKind.Absolute, out Uri? uri)
+                    || !uri.IsFile || uri.IsUnc) continue;
+                var path = uri.LocalPath;
+                if (Path.IsPathFullyQualified(path) && new DriveInfo(path).DriveType == DriveType.Fixed)
+                    folders.Add(path);
+            }
+            catch (COMException) { } // Window closed during enumeration.
+        }
+        int count = 0;
+        foreach (var folder in folders)
+        {
+            ct.ThrowIfCancellationRequested();
+            try { count += GenerateThumbnailsForFolder(folder, false, null, ct); }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+        }
+        return count;
+    }
 
     private static void NotifyShell()
     {
