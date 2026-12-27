@@ -7,4 +7,4 @@ if(!(Test-Path $Compiler) -or !$env:FCAD_ARTIFACT_METADATA -or !$env:FCAD_ARTIFA
 if($LASTEXITCODE){throw 'Installer build failed'}
 $exe="$PSScriptRoot\dist\FCAD3DViewer-Setup-1.0.0.exe"
 & "$PSScriptRoot\Sign-Publisher.ps1" -Path $exe
-Compress-Archive -LiteralPath $exe -DestinationPath "$PSScriptRoot\..\FantasyCAD\website\downloads\FCAD3DViewer-Setup-1.0.0.zip" -Force
+& "$PSScriptRoot/../FantasyCAD/scripts/Stage-Installer.ps1" -Installer $exe

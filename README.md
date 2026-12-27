@@ -23,7 +23,7 @@ A lightweight, GPU-accelerated Windows 3D model viewer built with C# / .NET 10 a
 ## Installation
 
 ### Windows Installer (Recommended)
-Run **`FCAD3DViewer-Setup-1.0.0.exe`** (packaged in `FCAD3DViewer-Setup-1.0.0.zip`). The installer:
+Run **`FCAD3DViewer-Setup-1.0.0.exe`**. The installer:
 1. Checks for the **Microsoft .NET 10.0 Windows Desktop Runtime (x64)** and automatically downloads and installs it if missing.
 2. Lets you choose whether to make **FCAD 3D Viewer** the default viewer for supported 3D formats.
 3. Lets you enable **Windows Explorer 3D preview icons** and the **interactive 3D Preview Pane**.
