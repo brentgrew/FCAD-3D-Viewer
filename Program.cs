@@ -27,6 +27,16 @@ internal static class Program
                 WindowsFileAssociation.Register(ModelLoader.SupportedExtensions, registerDefaultViewer: false, registerThumbnails: true);
                 return 0;
             }
+            if (args[0] == "--release-defaults")
+            {
+                WindowsFileAssociation.ReleaseDefaults(ModelLoader.SupportedExtensions);
+                return 0;
+            }
+            if (args[0] == "--disable-thumbnails")
+            {
+                WindowsFileAssociation.SetThumbnails(false);
+                return 0;
+            }
             if (args[0].Equals("--unregister", StringComparison.OrdinalIgnoreCase))
             {
                 WindowsFileAssociation.UnregisterAll();

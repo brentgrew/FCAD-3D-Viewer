@@ -37,7 +37,7 @@ internal static class SoftwareRenderer
     {
         Vector3 thumbTint = LoadConfiguredTint();
         outSize = Math.Clamp(outSize, 32, 512);
-        int ss = outSize <= 256 ? 2 : 1; // 2x SSAA up to 256px (512x512 internal)
+        int ss = outSize <= 96 ? 2 : 1; // Supersample only small icons
         int w = outSize * ss;
         int h = outSize * ss;
 
@@ -199,11 +199,14 @@ internal static class SoftwareRenderer
         var zb = new float[w * h];
         Array.Fill(zb, float.NegativeInfinity);
 
-        bool useVertexColors = mesh.HasVertexColors;
+        bool useVertexColors = fillBackground && mesh.HasVertexColors;
         uint[]? indices = mesh.Indices;
 
+        long start = Environment.TickCount64;
         for (int t = 0; t < triCount; t++)
         {
+            if (!fillBackground && (t & 255) == 0 && Environment.TickCount64 - start > 180)
+                throw new TimeoutException("Thumbnail render budget exceeded.");
             int o0, o1, o2;
             if (indices is not null)
             {
@@ -216,6 +219,9 @@ internal static class SoftwareRenderer
             else
             {
                 o0 = t * 3 * MeshData.FloatsPerVertex;
+                const int stride = MeshData.FloatsPerVertex * 3;
+                if (t > 0 && verts[o0] == verts[o0-stride] &&
+                    verts.AsSpan(o0,stride).SequenceEqual(verts.AsSpan(o0-stride,stride))) continue;
                 o1 = o0 + MeshData.FloatsPerVertex;
                 o2 = o1 + MeshData.FloatsPerVertex;
             }

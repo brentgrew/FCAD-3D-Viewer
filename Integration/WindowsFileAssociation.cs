@@ -70,7 +70,8 @@ public static class WindowsFileAssociation
         if (string.IsNullOrEmpty(cmd))
             return false;
         string exe = GetExecutablePath();
-        return cmd.Contains(exe, StringComparison.OrdinalIgnoreCase);
+        using var extensionKey = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{ext}");
+        return cmd.Contains(exe, StringComparison.OrdinalIgnoreCase) && Equals(extensionKey?.GetValue(null),progId);
     }
 
     public static void Register(
@@ -81,7 +82,8 @@ public static class WindowsFileAssociation
         string exePath = GetExecutablePath();
         string exeName = Path.GetFileName(exePath);
         string openCmd = $"\"{exePath}\" \"%1\"";
-        string iconVal = $"\"{exePath}\",0";
+        string logo = Path.Combine(Path.GetDirectoryName(exePath)!,"FCAD-Logo.ico");
+        string iconVal = File.Exists(logo) ? $"\"{logo}\",0" : $"\"{exePath}\",0";
 
         var extList = extensions.Select(NormalizeExt).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (extList.Count == 0)
@@ -93,6 +95,7 @@ public static class WindowsFileAssociation
             using (var appKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\Applications\{exeName}"))
             {
                 appKey.SetValue("FriendlyAppName", FriendlyName);
+                using (var icon = appKey.CreateSubKey("DefaultIcon")) icon.SetValue(null, iconVal);
                 using (var cmdKey = appKey.CreateSubKey(@"shell\open\command"))
                     cmdKey.SetValue(null, openCmd);
                 using (var typesKey = appKey.CreateSubKey("SupportedTypes"))
@@ -232,7 +235,7 @@ public static class WindowsFileAssociation
         using (var prevHandlers = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers", writable: true))
             prevHandlers?.DeleteValue(PreviewClsid, throwOnMissingValue: false);
         Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\Applications\{exeName}", throwOnMissingSubKey: false);
-        Registry.CurrentUser.DeleteSubKeyTree(@"Software\FCAD3DViewer", throwOnMissingSubKey: false);
+        Registry.CurrentUser.DeleteSubKeyTree(CapabilitiesPath, throwOnMissingSubKey: false);
 
         using (var regApps = Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications", writable: true))
             regApps?.DeleteValue(AppName, throwOnMissingValue: false);
@@ -286,63 +289,36 @@ public static class WindowsFileAssociation
         key.SetValue("ThumbnailColor", rgb, RegistryValueKind.DWord);
     }
 
-    /// <summary>
-    /// Refreshes Windows Explorer thumbnail icons. When clearExplorerCache is true, clears
-    /// thumbcache_*.db (briefly restarting explorer.exe) so previously cached thumbnails re-render.
-    /// </summary>
-    public static void RefreshThumbnailIcons(bool clearExplorerCache)
+    public static void ReleaseDefaults(IEnumerable<string> extensions)
     {
-        // Ensure thumbnail handler registration is up to date
-        Register(ModelLoader.SupportedExtensions);
-
-        if (clearExplorerCache)
+        foreach (var ext in extensions)
         {
-            try
-            {
-                // Stop Explorer and any thumbnail surrogate holding cache/DLL locks
-                foreach (var proc in Process.GetProcessesByName("explorer"))
-                {
-                    try { proc.Kill(); proc.WaitForExit(3000); } catch { }
-                }
-
-                string cacheDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    @"Microsoft\Windows\Explorer");
-
-                if (Directory.Exists(cacheDir))
-                {
-                    foreach (string db in Directory.EnumerateFiles(cacheDir, "thumbcache_*.db"))
-                    {
-                        try { File.Delete(db); } catch { }
-                    }
-                }
-            }
-            finally
-            {
-                try
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = "explorer.exe",
-                        UseShellExecute = true
-                    });
-                }
-                catch { }
-            }
+            using var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{ext}", true);
+            if (Equals(key?.GetValue(null), GetProgId(ext))) key!.DeleteValue("");
         }
+        NotifyShell();
+    }
 
-        try
+    public static bool ThumbnailsEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\.stl\ShellEx\{ThumbnailHandlerIid}");
+        return Equals(key?.GetValue(null), ThumbnailClsid);
+    }
+
+    public static void SetThumbnails(bool enabled)
+    {
+        if (enabled)
         {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = "ie4uinit.exe",
-                Arguments = "-show",
-                UseShellExecute = false,
-                CreateNoWindow = true
-            })?.WaitForExit(3000);
+            Register(ModelLoader.SupportedExtensions, false, true);
+            return;
         }
-        catch { }
-
+        foreach (var ext in ModelLoader.SupportedExtensions)
+        foreach (var name in new[]{ext,GetProgId(ext)})
+        foreach (var (iid,id) in new[]{(ThumbnailHandlerIid,ThumbnailClsid),(PreviewHandlerIid,PreviewClsid)})
+        {
+            using var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{name}\ShellEx\{iid}", true);
+            if (Equals(key?.GetValue(null),id)) key!.DeleteValue("");
+        }
         NotifyShell();
     }
 
@@ -366,7 +342,9 @@ public static class WindowsFileAssociation
 
         int total = files.Count;
         int generated = 0;
-        Guid factoryIid = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+        Guid itemIid = new("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+        var cacheType = Type.GetTypeFromCLSID(new Guid("50EF4544-AC9F-4A8E-B21B-8A26180DB13F"), true);
+        var cache = (IThumbnailCache)Activator.CreateInstance(cacheType!)!;
 
         for (int i = 0; i < total; i++)
         {
@@ -376,14 +354,14 @@ public static class WindowsFileAssociation
 
             try
             {
-                SHCreateItemFromParsingName(file, IntPtr.Zero, ref factoryIid, out var factory);
-                // 0x08 = SIIGBF_THUMBNAILONLY
-                factory.GetImage(new ShellSize { cx = 256, cy = 256 }, 0x08, out IntPtr hbm);
-                if (hbm != IntPtr.Zero)
+                SHCreateItemFromParsingName(file, IntPtr.Zero, ref itemIid, out var item);
+                try
                 {
-                    DeleteObject(hbm);
+                    // WTS_FORCEEXTRACTION replaces only this file's cached thumbnail.
+                    cache.GetThumbnail(item, 256, 4, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
                     generated++;
                 }
+                finally { Marshal.Release(item); }
             }
             catch
             {
@@ -395,30 +373,15 @@ public static class WindowsFileAssociation
         return generated;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ShellSize
+    [ComImport, Guid("F676C15D-596A-4CE2-8234-33996F445DB1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IThumbnailCache
     {
-        public int cx;
-        public int cy;
-    }
-
-    [ComImport]
-    [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellItemImageFactory
-    {
-        void GetImage(ShellSize size, int flags, out IntPtr phbm);
+        void GetThumbnail(IntPtr item, uint size, uint flags, IntPtr bitmap, IntPtr cacheFlags, IntPtr id);
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void SHCreateItemFromParsingName(
-        string pszPath,
-        IntPtr pbc,
-        ref Guid riid,
-        [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr hObject);
+        string path, IntPtr context, ref Guid iid, out IntPtr item);
 
     private static void NotifyShell()
     {

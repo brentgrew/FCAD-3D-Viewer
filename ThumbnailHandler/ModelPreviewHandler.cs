@@ -78,7 +78,7 @@ public sealed class ModelPreviewHandler :
     public const string ClsidString = "B58F6D9C-1A3E-4B2F-9C4D-7E2F3A5B8C82";
     private const long MaxFileBytes = 80L * 1024 * 1024;
     private const string WindowClassName = "FCAD3DViewerPreviewPaneWnd";
-    private const int MaxRenderDim = 640;
+    private const int MaxRenderDim = 960;
 
     private object? _site;
     private IntPtr _parentHwnd;
@@ -251,6 +251,7 @@ public sealed class ModelPreviewHandler :
         }
     }
 
+    private int _rendering;
     private void RequestAsyncRender()
     {
         if (_unloaded || _hwnd == IntPtr.Zero)
@@ -264,10 +265,12 @@ public sealed class ModelPreviewHandler :
         }
 
         int version = Interlocked.Increment(ref _renderVersion);
+        // Keep one render in flight. Mouse moves update the next camera pose.
+        if (Interlocked.Exchange(ref _rendering, 1) != 0) return;
         int w = Math.Max(32, _bounds.Width);
         int h = Math.Max(32, _bounds.Height);
 
-        // Cap internal render resolution for instant 60fps interaction
+        // Limit the frame buffer when the pane is maximized
         if (w > MaxRenderDim || h > MaxRenderDim)
         {
             float s = Math.Min((float)MaxRenderDim / w, (float)MaxRenderDim / h);
@@ -281,14 +284,11 @@ public sealed class ModelPreviewHandler :
 
         Task.Run(() =>
         {
-            if (_unloaded || version != Volatile.Read(ref _renderVersion))
-                return;
-
             try
             {
+                if (_unloaded) return;
                 byte[] bgra = SoftwareRenderer.RenderViewportBgra(mesh, isZUp, w, h, yaw, pitch, zoom, panX, panY);
-                if (_unloaded || version != Volatile.Read(ref _renderVersion))
-                    return;
+                if (_unloaded) return;
 
                 lock (_frameLock)
                 {
@@ -303,6 +303,12 @@ public sealed class ModelPreviewHandler :
             catch
             {
                 // Ignore transient render errors
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _rendering, 0);
+                if (!_unloaded && version != Volatile.Read(ref _renderVersion))
+                    RequestAsyncRender();
             }
         });
     }

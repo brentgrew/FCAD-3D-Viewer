@@ -60,7 +60,7 @@ public sealed class FileAssociationsDialog : Form
             Text = $"Executable: {WindowsFileAssociation.GetExecutablePath()}"
         };
 
-        var btnRegister = MakeButton("Register Selected", new Point(16, 298), 140, primary: true);
+        var btnRegister = MakeButton("Apply Selection", new Point(16, 298), 140, primary: true);
         btnRegister.Click += (_, _) => OnRegister();
 
         var btnWinSettings = MakeButton("Windows Default Apps", new Point(164, 298), 166, primary: false);
@@ -80,7 +80,7 @@ public sealed class FileAssociationsDialog : Form
         {
             bool reg = WindowsFileAssociation.IsRegistered(ext);
             string label = reg ? $"{ext,-7} (Registered)" : $"{ext,-7}";
-            _extList.Items.Add(label, true);
+            _extList.Items.Add(label, reg);
         }
     }
 
@@ -93,7 +93,7 @@ public sealed class FileAssociationsDialog : Form
                 selected.Add(ModelLoader.SupportedExtensions[i]);
         }
 
-        if (selected.Count == 0)
+        if (selected.Count == 0 && !ModelLoader.SupportedExtensions.Any(WindowsFileAssociation.IsRegistered))
         {
             _statusLabel.ForeColor = Color.FromArgb(245, 180, 90);
             _statusLabel.Text = "Select at least one extension to register.";
@@ -102,7 +102,8 @@ public sealed class FileAssociationsDialog : Form
 
         try
         {
-            WindowsFileAssociation.Register(selected);
+            WindowsFileAssociation.ReleaseDefaults(ModelLoader.SupportedExtensions.Except(selected));
+            WindowsFileAssociation.Register(selected, true, false);
             PopulateExtensions();
             _statusLabel.ForeColor = Color.FromArgb(120, 215, 145);
             _statusLabel.Text = $"Registered {selected.Count} file type(s)! Double-click any model or use \"Windows Default Apps\" to override an existing default.";

@@ -40,7 +40,7 @@ public interface IThumbnailProvider
 public sealed class ModelThumbnailProvider : IInitializeWithStream, IInitializeWithFile, IThumbnailProvider
 {
     public const string ClsidString = "A47E5C8B-9F2D-4C1E-8B3A-6D1F2E4C9A71";
-    private const long MaxFileBytes = 150L * 1024 * 1024; // 150 MB safety cap
+    private const long MaxFileBytes = 32L * 1024 * 1024; // Keep folder browsing separate from full preview loads
 
     private byte[]? _data;
     private string? _extensionHint;
@@ -115,7 +115,18 @@ public sealed class ModelThumbnailProvider : IInitializeWithStream, IInitializeW
 
         try
         {
-            int size = (int)Math.Clamp(cx, 32, 512);
+            int size = (int)Math.Clamp(cx, 32, 256);
+            // Sample large binary STL files before expanding triangles into vertex buffers.
+            if (data!.Length > 84 + 50000 * 50 && BitConverter.ToUInt32(data,80) * 50L + 84 == data.Length)
+            {
+                var sample = new byte[84 + 50000 * 50];
+                Buffer.BlockCopy(data,0,sample,0,80);
+                BitConverter.TryWriteBytes(sample.AsSpan(80),50000);
+                int count = (data.Length - 84) / 50;
+                for (int i=0; i<50000; i++)
+                    Buffer.BlockCopy(data,84+(int)((long)i*count/50000)*50,sample,84+i*50,50);
+                data = sample;
+            }
             var (mesh, isZUp) = StreamModelLoader.LoadFromBytes(data!, _extensionHint);
             if (mesh.TriangleCount == 0)
                 Marshal.ThrowExceptionForHR(unchecked((int)0x80004005));
@@ -126,6 +137,11 @@ public sealed class ModelThumbnailProvider : IInitializeWithStream, IInitializeW
                 Marshal.ThrowExceptionForHR(unchecked((int)0x80004005));
 
             pdwAlpha = WTS_ALPHATYPE.WTSAT_ARGB;
+        }
+        catch (TimeoutException)
+        {
+            // Let the shell display the registered file icon instead of blocking.
+            Marshal.ThrowExceptionForHR(unchecked((int)0x80004005));
         }
         finally
         {

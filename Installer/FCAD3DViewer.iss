@@ -2,7 +2,7 @@
 
 #define MyAppName "FCAD 3D Viewer"
 #define MyAppVersion "1.0.0"
-#define MyAppPublisher "FCAD"
+#define MyAppPublisher "Printed Fire LLC"
 #define MyAppExeName "FCAD3DViewer.exe"
 #define DotNetDownloadUrl "https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe"
 
@@ -12,6 +12,11 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppPublisherURL=https://fantasycad.com
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductVersion={#MyAppVersion}.0
+VersionInfoCopyright=Copyright (C) 2027 Printed Fire LLC. All rights reserved.
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
@@ -35,6 +40,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
+Source: "..\Assets\FCAD3DViewer.ico"; DestDir: "{app}"; DestName: "FCAD-Logo.ico"; Flags: ignoreversion
 Source: "..\publish\FCAD3DViewer.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\publish\glfw3.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\publish\FCAD3DViewer.ThumbnailHandler.dll"; DestDir: "{app}"; Flags: ignoreversion
@@ -47,6 +53,8 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--release-defaults"; Flags: runhidden waituntilterminated; Check: not ShouldEnableDefaults
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--disable-thumbnails"; Flags: runhidden waituntilterminated; Check: not ShouldEnableIcons
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register"; Flags: runhidden waituntilterminated; Check: ShouldRegisterBoth
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-defaults"; Flags: runhidden waituntilterminated; Check: ShouldRegisterDefaultsOnly
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-thumbnails"; Flags: runhidden waituntilterminated; Check: ShouldRegisterThumbnailsOnly
@@ -218,6 +226,8 @@ end;
 procedure InitializeWizard();
 var
   TopY: Integer;
+  Previous: Cardinal;
+  Assoc: String;
 begin
   NeedsDotNet := not IsDotNet10DesktopInstalled();
 
@@ -254,8 +264,13 @@ begin
   ChkPreviewIcons.Top := TopY;
   ChkPreviewIcons.Width := OptionsPage.SurfaceWidth;
   ChkPreviewIcons.Height := ScaleY(22);
-  ChkPreviewIcons.Caption := 'Add 3D preview icons in Windows Explorer';
+  ChkPreviewIcons.Caption := 'Enable Explorer thumbnails and interactive 3D Preview pane';
   ChkPreviewIcons.Checked := True;
+  if RegQueryDWordValue(HKCU, 'Software\FCAD3DViewer', 'ThumbnailColor', Previous) then
+  begin
+    ChkPreviewIcons.Checked := RegQueryStringValue(HKCU, 'Software\Classes\.stl\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}', '', Assoc) and (CompareText(Assoc, '{A47E5C8B-9F2D-4C1E-8B3A-6D1F2E4C9A71}') = 0);
+    ChkDefaultViewer.Checked := RegQueryStringValue(HKCU, 'Software\Classes\.stl', '', Assoc) and (CompareText(Assoc, 'FCAD3DViewer.stl') = 0);
+  end;
   ChkPreviewIcons.OnClick := @ChkPreviewIconsClick;
   TopY := TopY + ScaleY(36);
 
@@ -293,6 +308,13 @@ begin
   CmbColorPreset.Items.Add('Charcoal');
   CmbColorPreset.Items.Add('Custom Color');
   CmbColorPreset.ItemIndex := 0;
+  if RegQueryDWordValue(HKCU, 'Software\FCAD3DViewer', 'ThumbnailColor', Previous) then
+  begin
+    SelectedR := (Previous shr 16) and $FF;
+    SelectedG := (Previous shr 8) and $FF;
+    SelectedB := Previous and $FF;
+    CmbColorPreset.ItemIndex := 9;
+  end;
   CmbColorPreset.OnChange := @CmbColorPresetChange;
 
   BtnCustomColor := TNewButton.Create(OptionsPage);
@@ -322,6 +344,16 @@ begin
 
   UpdateColorUI();
   UpdateColorControlsEnabled();
+end;
+
+function ShouldEnableDefaults(): Boolean;
+begin
+  Result := ChkDefaultViewer.Checked;
+end;
+
+function ShouldEnableIcons(): Boolean;
+begin
+  Result := ChkPreviewIcons.Checked;
 end;
 
 function ShouldRegisterBoth(): Boolean;
@@ -384,7 +416,7 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and ChkPreviewIcons.Checked then
+  if CurStep = ssPostInstall then
   begin
     RegWriteDWordValue(
       HKCU,

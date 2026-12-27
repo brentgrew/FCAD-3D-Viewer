@@ -21,7 +21,7 @@ public sealed class ThumbnailSettingsDialog : Form
     private Color _selectedColor;
     private readonly Panel _previewBox;
     private readonly Label _lblHex;
-    private readonly CheckBox _chkClearCache;
+    private readonly CheckBox _enableIcons;
     private readonly CheckBox _chkSubfolders;
     private readonly Label _lblStatus;
     private readonly ProgressBar _progress;
@@ -142,12 +142,12 @@ public sealed class ThumbnailSettingsDialog : Form
                 SetSelectedColor(cd.Color);
         };
 
-        _chkClearCache = new CheckBox
+        _enableIcons = new CheckBox
         {
-            Text = "Clear Windows thumbnail cache when refreshing (briefly restarts Explorer)",
+            Text = "Enable Explorer thumbnails and interactive Preview pane",
             Location = new Point(16, 254),
             AutoSize = true,
-            Checked = true,
+            Checked = WindowsFileAssociation.ThumbnailsEnabled(),
             ForeColor = DarkTheme.TextPrimary,
             BackColor = DarkTheme.BgDark,
             Font = new Font("Segoe UI", 8.75f)
@@ -187,7 +187,7 @@ public sealed class ThumbnailSettingsDialog : Form
 
         Controls.AddRange([
             title, desc, _previewBox, _lblHex, lblPresets, btnCustom,
-            _chkClearCache, _chkSubfolders, _lblStatus, _progress,
+            _enableIcons, _chkSubfolders, _lblStatus, _progress,
             _btnApplyRefresh, _btnGenFolder
         ]);
 
@@ -259,20 +259,20 @@ public sealed class ThumbnailSettingsDialog : Form
     private async Task OnApplyAndRefreshAsync()
     {
         SetBusy(true, "Saving icon color and refreshing Windows Explorer...");
-        bool clearCache = _chkClearCache.Checked;
+        bool enabled = _enableIcons.Checked;
 
         try
         {
             await Task.Run(() =>
             {
                 WindowsFileAssociation.SetThumbnailColor(_selectedColor);
-                WindowsFileAssociation.RefreshThumbnailIcons(clearCache);
+                WindowsFileAssociation.SetThumbnails(enabled);
             });
 
             _lblStatus.ForeColor = Color.FromArgb(120, 215, 145);
-            _lblStatus.Text = clearCache
-                ? "Color saved & Explorer thumbnail cache refreshed!"
-                : "Color saved & Explorer notified!";
+            _lblStatus.Text = enabled
+                ? "Enabled. Refresh older icons with Create Icons for Folder."
+                : "Color saved. Explorer previews disabled.";
         }
         catch (Exception ex)
         {
@@ -316,6 +316,8 @@ public sealed class ThumbnailSettingsDialog : Form
         {
             WindowsFileAssociation.SetThumbnailColor(_selectedColor);
 
+            if (!_enableIcons.Checked) throw new InvalidOperationException("Enable previews first.");
+            WindowsFileAssociation.SetThumbnails(true);
             int generated = await Task.Run(() =>
                 WindowsFileAssociation.GenerateThumbnailsForFolder(
                     folder,

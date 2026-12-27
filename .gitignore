@@ -24,3 +24,21 @@ dist/
 *.key.bak
 **/signing-backups/
 **/private-keys/
+
+# Local backups and signing material
+*.bak
+*.bak.*
+*.backup
+*.backup.*
+*.pfx.*
+*.p12.*
+*.pem.*
+*.key.*
+*.pkcs8.*
+*.pk8.*
+*.dpapi
+*.enc
+backups/
+backup/
+*-backup.*
+*~

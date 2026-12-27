@@ -54,6 +54,12 @@ public static class FcadLoader
         var vertices = new List<float>(65536);
         bool hasColors = false;
 
+        if (root.TryGetProperty("parts", out var parts))
+        {
+            ReadDesign(root, parts, vertices);
+            hasColors = true;
+        }
+
         // 1. Extract voxel clay mesh via Marching Cubes
         if (root.TryGetProperty("voxels", out var voxelsEl) && voxelsEl.ValueKind == JsonValueKind.Object)
         {
@@ -420,6 +426,60 @@ public static class FcadLoader
         outVerts.Add(p.X); outVerts.Add(p.Y); outVerts.Add(p.Z);
         outVerts.Add(n.X); outVerts.Add(n.Y); outVerts.Add(n.Z);
         outVerts.Add(col.X); outVerts.Add(col.Y); outVerts.Add(col.Z);
+    }
+
+    // Studio stores Z-up parts with their origin at the bottom center.
+    private static void ReadDesign(JsonElement root, JsonElement parts, List<float> output)
+    {
+        static Vector3 Vec(JsonElement e) => new(e[0].GetSingle(),e[1].GetSingle(),e[2].GetSingle());
+        var up = Matrix4x4.CreateRotationX(-MathF.PI/2);
+        bool baked = root.TryGetProperty("fcadPreview", out var preview);
+        foreach (var part in (baked ? preview : parts).EnumerateArray())
+        {
+            if (part.TryGetProperty("hidden",out var hidden) && hidden.ValueKind==JsonValueKind.True ||
+                part.TryGetProperty("negative",out var neg) && neg.ValueKind==JsonValueKind.True) continue;
+            var color = part.TryGetProperty("color",out var c) ? ParseHexColor(c.GetString(),MeshData.DefaultColor) : MeshData.DefaultColor;
+            var pos = Vec(part.GetProperty("pos"));
+            var type = baked ? "mesh" : part.GetProperty("type").GetString();
+            var size = baked ? Vector3.One : Vec(part.GetProperty("size"));
+            if (type == "mesh")
+            {
+                var p = part.GetProperty("params");
+                var points = p.GetProperty("vertices").GetBytesFromBase64();
+                var indices = p.GetProperty("indices").GetBytesFromBase64();
+                if (points.Length%12!=0 || indices.Length%12!=0 || points.Length==0) throw new InvalidDataException();
+                Vector3 Point(int i) => new(BitConverter.ToSingle(points,i),BitConverter.ToSingle(points,i+4),BitConverter.ToSingle(points,i+8));
+                var scale=Vector3.One;
+                if (!baked)
+                {
+                    var lo=Point(0); var hi=lo;
+                    for(int i=12;i<points.Length;i+=12){var v=Point(i);lo=Vector3.Min(lo,v);hi=Vector3.Max(hi,v);}
+                    scale=size/Vector3.Max(hi-lo,new Vector3(1e-7f));
+                    pos-=new Vector3((lo.X+hi.X)/2,(lo.Y+hi.Y)/2,lo.Z)*scale;
+                }
+                Vector3 At(int i) => pos + Point(checked(BitConverter.ToInt32(indices,i)*12))*scale;
+                for(int i=0;i<indices.Length;i+=12)
+                {
+                    var a=At(i); var b=At(i+4); var d=At(i+8);
+                    var n=Vector3.Cross(b-a,d-a);
+                    if (!(n.LengthSquared()>0)) continue;
+                    EmitVertex(output,a,n,color,up,up);
+                    EmitVertex(output,b,n,color,up,up);
+                    EmitVertex(output,d,n,color,up,up);
+                }
+                continue;
+            }
+            var m = Matrix4x4.CreateScale(size.X,size.Z,size.Y)*Matrix4x4.CreateTranslation(Vector3.Transform(pos+Vector3.UnitZ*size.Z/2,up));
+            Matrix4x4.Invert(m,out var inv);
+            var nm=Matrix4x4.Transpose(inv);
+            switch(type)
+            {
+                case "block": AddBox(1,1,1,m,nm,color,output); break;
+                case "sphere": AddUvSphere(.5f,32,16,m,nm,color,output); break;
+                case "disc": case "cone": AddCylinder(type=="cone"?0:.5f,.5f,1,48,m,nm,color,output); break;
+                default: throw new InvalidDataException("Re-save this design in FantasyCAD to include a 3D preview.");
+            }
+        }
     }
 
     private static Matrix4x4 ReadTransform(JsonElement el)

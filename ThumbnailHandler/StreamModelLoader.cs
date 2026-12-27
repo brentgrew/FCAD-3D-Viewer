@@ -64,7 +64,7 @@ internal static class StreamModelLoader
         if (start < span.Length && span[start] == '{')
         {
             ReadOnlySpan<byte> jsonHead = span.Slice(start, Math.Min(span.Length - start, 2048));
-            if (ContainsAsciiIgnoreCase(jsonHead, "\"voxels\""u8) || ContainsAsciiIgnoreCase(jsonHead, "\"shapes\""u8))
+            if (ContainsAsciiIgnoreCase(jsonHead, "\"parts\""u8) || ContainsAsciiIgnoreCase(jsonHead, "\"fcadPreview\""u8) || ContainsAsciiIgnoreCase(jsonHead, "\"voxels\""u8) || ContainsAsciiIgnoreCase(jsonHead, "\"shapes\""u8))
                 return (FcadLoader.Load(data), false);
             return (GltfLoader.Load(data), false);
         }
