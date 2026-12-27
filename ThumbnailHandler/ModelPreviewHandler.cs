@@ -63,7 +63,7 @@ public struct MSG
 
 /// <summary>
 /// Interactive 3D Preview Handler for Windows Explorer's Preview Pane (Alt+P).
-/// Supports left-drag orbit, right-drag pan, scroll-wheel zoom, and double-click reset.
+/// All model parsing and software rasterization run off the UI thread so Explorer never freezes.
 /// </summary>
 [ComVisible(true)]
 [Guid(ClsidString)]
@@ -76,8 +76,9 @@ public sealed class ModelPreviewHandler :
     IObjectWithSite
 {
     public const string ClsidString = "B58F6D9C-1A3E-4B2F-9C4D-7E2F3A5B8C82";
-    private const long MaxFileBytes = 150L * 1024 * 1024;
+    private const long MaxFileBytes = 80L * 1024 * 1024;
     private const string WindowClassName = "FCAD3DViewerPreviewPaneWnd";
+    private const int MaxRenderDim = 640;
 
     private object? _site;
     private IntPtr _parentHwnd;
@@ -86,8 +87,10 @@ public sealed class ModelPreviewHandler :
 
     private byte[]? _rawData;
     private string? _extensionHint;
-    private MeshData? _mesh;
+    private volatile MeshData? _mesh;
     private bool _isZUp;
+    private volatile bool _isLoading;
+    private volatile bool _loadFailed;
 
     // Interactive camera state
     private float _yaw = 38f * (MathF.PI / 180f);
@@ -102,13 +105,14 @@ public sealed class ModelPreviewHandler :
     private int _lastX;
     private int _lastY;
 
-    // Cached rendered framebuffer
+    // Thread-safe double-buffered rendered frame
+    private readonly object _frameLock = new();
     private byte[]? _frameBgra;
     private int _frameW;
     private int _frameH;
-    private bool _dirty = true;
+    private int _renderVersion;
+    private volatile bool _unloaded;
 
-    private WndProcDelegate? _wndProc;
     private static bool _classRegistered;
 
     public void Initialize(IStream pstream, uint grfMode)
@@ -185,8 +189,7 @@ public sealed class ModelPreviewHandler :
         if (_hwnd != IntPtr.Zero)
         {
             MoveWindow(_hwnd, rect.Left, rect.Top, rect.Width, rect.Height, true);
-            _dirty = true;
-            InvalidateRect(_hwnd, IntPtr.Zero, false);
+            RequestAsyncRender();
         }
     }
 
@@ -195,38 +198,119 @@ public sealed class ModelPreviewHandler :
         if (_parentHwnd == IntPtr.Zero)
             return;
 
-        if (_mesh is null && _rawData is not null && _rawData.Length > 0)
-        {
-            try
-            {
-                var (mesh, isZUp) = StreamModelLoader.LoadFromBytes(_rawData, _extensionHint);
-                if (mesh.TriangleCount > 0)
-                {
-                    _mesh = mesh;
-                    _isZUp = isZUp;
-                }
-            }
-            catch
-            {
-                _mesh = null;
-            }
-            finally
-            {
-                _rawData = null;
-            }
-        }
-
+        _unloaded = false;
         EnsureWindow();
-        _dirty = true;
         if (_hwnd != IntPtr.Zero)
         {
             ShowWindow(_hwnd, SW_SHOW);
             InvalidateRect(_hwnd, IntPtr.Zero, false);
         }
+
+        // Load mesh and render first frame on a background thread so Explorer's UI thread NEVER blocks
+        byte[]? data = _rawData;
+        string? ext = _extensionHint;
+        _rawData = null;
+
+        if (_mesh is null && data is not null && data.Length > 0)
+        {
+            _isLoading = true;
+            _loadFailed = false;
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (_unloaded) return;
+                    var (mesh, isZUp) = StreamModelLoader.LoadFromBytes(data, ext);
+                    if (_unloaded) return;
+                    if (mesh.TriangleCount > 0)
+                    {
+                        _mesh = mesh;
+                        _isZUp = isZUp;
+                    }
+                    else
+                    {
+                        _loadFailed = true;
+                    }
+                }
+                catch
+                {
+                    _loadFailed = true;
+                }
+                finally
+                {
+                    _isLoading = false;
+                }
+
+                if (!_unloaded)
+                    RequestAsyncRender();
+            });
+        }
+        else
+        {
+            RequestAsyncRender();
+        }
+    }
+
+    private void RequestAsyncRender()
+    {
+        if (_unloaded || _hwnd == IntPtr.Zero)
+            return;
+
+        MeshData? mesh = _mesh;
+        if (mesh is null)
+        {
+            InvalidateRect(_hwnd, IntPtr.Zero, false);
+            return;
+        }
+
+        int version = Interlocked.Increment(ref _renderVersion);
+        int w = Math.Max(32, _bounds.Width);
+        int h = Math.Max(32, _bounds.Height);
+
+        // Cap internal render resolution for instant 60fps interaction
+        if (w > MaxRenderDim || h > MaxRenderDim)
+        {
+            float s = Math.Min((float)MaxRenderDim / w, (float)MaxRenderDim / h);
+            w = Math.Max(32, (int)(w * s));
+            h = Math.Max(32, (int)(h * s));
+        }
+
+        float yaw = _yaw, pitch = _pitch, zoom = _zoom, panX = _panX, panY = _panY;
+        bool isZUp = _isZUp;
+        IntPtr targetHwnd = _hwnd;
+
+        Task.Run(() =>
+        {
+            if (_unloaded || version != Volatile.Read(ref _renderVersion))
+                return;
+
+            try
+            {
+                byte[] bgra = SoftwareRenderer.RenderViewportBgra(mesh, isZUp, w, h, yaw, pitch, zoom, panX, panY);
+                if (_unloaded || version != Volatile.Read(ref _renderVersion))
+                    return;
+
+                lock (_frameLock)
+                {
+                    _frameBgra = bgra;
+                    _frameW = w;
+                    _frameH = h;
+                }
+
+                if (!_unloaded && targetHwnd != IntPtr.Zero)
+                    InvalidateRect(targetHwnd, IntPtr.Zero, false);
+            }
+            catch
+            {
+                // Ignore transient render errors
+            }
+        });
     }
 
     public void Unload()
     {
+        _unloaded = true;
+        Interlocked.Increment(ref _renderVersion);
         if (_hwnd != IntPtr.Zero)
         {
             DestroyWindow(_hwnd);
@@ -234,7 +318,10 @@ public sealed class ModelPreviewHandler :
         }
         _mesh = null;
         _rawData = null;
-        _frameBgra = null;
+        lock (_frameLock)
+        {
+            _frameBgra = null;
+        }
     }
 
     public void SetFocus()
@@ -243,36 +330,23 @@ public sealed class ModelPreviewHandler :
             Win32SetFocus(_hwnd);
     }
 
-    public void QueryFocus(out IntPtr phwnd)
-    {
-        phwnd = GetFocus();
-    }
+    public void QueryFocus(out IntPtr phwnd) => phwnd = GetFocus();
 
-    public uint TranslateAccelerator(ref MSG pmsg)
-    {
-        return 1; // S_FALSE
-    }
+    public uint TranslateAccelerator(ref MSG pmsg) => 1; // S_FALSE
 
-    public void GetWindow(out IntPtr phwnd)
-    {
-        phwnd = _hwnd;
-    }
+    public void GetWindow(out IntPtr phwnd) => phwnd = _hwnd;
 
     public void ContextSensitiveHelp(bool fEnterMode) { }
 
     public void SetSite(object? pUnkSite) => _site = pUnkSite;
 
-    public void GetSite(ref Guid riid, out object? ppvSite)
-    {
-        ppvSite = _site;
-    }
+    public void GetSite(ref Guid riid, out object? ppvSite) => ppvSite = _site;
 
     private void EnsureWindow()
     {
         if (_hwnd != IntPtr.Zero)
             return;
 
-        _wndProc = WndProc;
         IntPtr hInstance = GetModuleHandle(null);
 
         if (!_classRegistered)
@@ -347,8 +421,7 @@ public sealed class ModelPreviewHandler :
                 return (IntPtr)1;
 
             case WM_SIZE:
-                _dirty = true;
-                InvalidateRect(hwnd, IntPtr.Zero, false);
+                RequestAsyncRender();
                 return IntPtr.Zero;
 
             case WM_LBUTTONDOWN:
@@ -404,8 +477,7 @@ public sealed class ModelPreviewHandler :
                         _panY += dy;
                     }
 
-                    _dirty = true;
-                    InvalidateRect(hwnd, IntPtr.Zero, false);
+                    RequestAsyncRender();
                 }
                 return IntPtr.Zero;
 
@@ -414,8 +486,7 @@ public sealed class ModelPreviewHandler :
                     short delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
                     float factor = delta > 0 ? 1.15f : (1f / 1.15f);
                     _zoom = Math.Clamp(_zoom * factor, 0.25f, 8.0f);
-                    _dirty = true;
-                    InvalidateRect(hwnd, IntPtr.Zero, false);
+                    RequestAsyncRender();
                     return IntPtr.Zero;
                 }
 
@@ -425,8 +496,7 @@ public sealed class ModelPreviewHandler :
                 _zoom = 1.0f;
                 _panX = 0f;
                 _panY = 0f;
-                _dirty = true;
-                InvalidateRect(hwnd, IntPtr.Zero, false);
+                RequestAsyncRender();
                 return IntPtr.Zero;
 
             case WM_PAINT:
@@ -446,40 +516,52 @@ public sealed class ModelPreviewHandler :
             int w = Math.Max(1, rc.Width);
             int h = Math.Max(1, rc.Height);
 
-            if (_mesh is not null)
+            byte[]? frame;
+            int fw, fh;
+            lock (_frameLock)
             {
-                if (_dirty || _frameBgra is null || _frameW != w || _frameH != h)
-                {
-                    _frameW = w;
-                    _frameH = h;
-                    _frameBgra = SoftwareRenderer.RenderViewportBgra(_mesh, _isZUp, w, h, _yaw, _pitch, _zoom, _panX, _panY);
-                    _dirty = false;
-                }
+                frame = _frameBgra;
+                fw = _frameW;
+                fh = _frameH;
+            }
 
+            if (frame is not null && fw > 0 && fh > 0)
+            {
                 var bmi = new BITMAPINFOHEADER
                 {
                     biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
-                    biWidth = _frameW,
-                    biHeight = -_frameH,
+                    biWidth = fw,
+                    biHeight = -fh,
                     biPlanes = 1,
                     biBitCount = 32,
                     biCompression = 0
                 };
 
+                SetStretchBltMode(hdc, HALFTONE);
                 StretchDIBits(
                     hdc,
                     0, 0, w, h,
-                    0, 0, _frameW, _frameH,
-                    _frameBgra,
+                    0, 0, fw, fh,
+                    frame,
                     ref bmi,
                     0,
                     SRCCOPY);
 
-                // Subtle bottom hint bar
                 SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, 0x00A8A098); // Muted light gray (BGR)
+                SetTextColor(hdc, 0x00A8A098);
                 var hintRect = new RECT { Left = 8, Top = Math.Max(0, h - 24), Right = w - 8, Bottom = h - 4 };
                 DrawTextW(hdc, "Drag to orbit  ·  Scroll to zoom  ·  Right-drag to pan  ·  Double-click to reset", -1, ref hintRect, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            }
+            else
+            {
+                IntPtr brush = CreateSolidBrush(0x002B2521);
+                FillRect(hdc, ref rc, brush);
+                DeleteObject(brush);
+
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, 0x00C8C0B8);
+                string msg = _loadFailed ? "Unable to preview this 3D model." : "Loading 3D preview...";
+                DrawTextW(hdc, msg, -1, ref rc, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
             }
         }
         finally
@@ -504,6 +586,7 @@ public sealed class ModelPreviewHandler :
     private const int IDC_ARROW = 32512;
     private const uint SRCCOPY = 0x00CC0020;
     private const int TRANSPARENT = 1;
+    private const int HALFTONE = 4;
     private const uint DT_CENTER = 0x00000001;
     private const uint DT_VCENTER = 0x00000004;
     private const uint DT_SINGLELINE = 0x00000020;
@@ -646,11 +729,23 @@ public sealed class ModelPreviewHandler :
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int DrawTextW(IntPtr hdc, string lpchText, int cchText, ref RECT lprc, uint format);
 
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr hDC, ref RECT lprc, IntPtr hbr);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateSolidBrush(uint crColor);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr hObject);
+
     [DllImport("gdi32.dll")]
     private static extern int SetBkMode(IntPtr hdc, int mode);
 
     [DllImport("gdi32.dll")]
     private static extern uint SetTextColor(IntPtr hdc, uint color);
+
+    [DllImport("gdi32.dll")]
+    private static extern int SetStretchBltMode(IntPtr hdc, int mode);
 
     [DllImport("gdi32.dll")]
     private static extern int StretchDIBits(
