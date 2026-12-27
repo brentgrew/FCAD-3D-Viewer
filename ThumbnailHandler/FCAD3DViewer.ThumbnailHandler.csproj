@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableComHosting>true</EnableComHosting>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Optimize>true</Optimize>
+    <AssemblyName>FCAD3DViewer.ThumbnailHandler</AssemblyName>
+    <RootNamespace>FCAD3DViewer.ThumbnailHandler</RootNamespace>
+    <Product>FCAD 3D Viewer</Product>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Reuse the exact same ultra-fast model loaders directly -->
+    <Compile Include="..\Models\MeshData.cs" Link="Models\MeshData.cs" />
+    <Compile Include="..\Loaders\StlLoader.cs" Link="Loaders\StlLoader.cs" />
+    <Compile Include="..\Loaders\ObjLoader.cs" Link="Loaders\ObjLoader.cs" />
+    <Compile Include="..\Loaders\ThreeMfLoader.cs" Link="Loaders\ThreeMfLoader.cs" />
+    <Compile Include="..\Loaders\PlyLoader.cs" Link="Loaders\PlyLoader.cs" />
+    <Compile Include="..\Loaders\GltfLoader.cs" Link="Loaders\GltfLoader.cs" />
+    <Compile Include="..\Loaders\MarchingCubesTables.cs" Link="Loaders\MarchingCubesTables.cs" />
+    <Compile Include="..\Loaders\FcadLoader.cs" Link="Loaders\FcadLoader.cs" />
+  </ItemGroup>
+
+</Project>
