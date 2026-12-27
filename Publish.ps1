@@ -21,6 +21,7 @@ dotnet publish "$PSScriptRoot\FCAD3DViewer.csproj" `
     -p:PublishReadyToRun=true `
     -p:DebugType=none `
     -o $outDir
+if ($LASTEXITCODE) { throw "Viewer build failed" }
 
 Write-Host "Building Windows Explorer 3D Thumbnail Provider..." -ForegroundColor Cyan
 
@@ -29,6 +30,7 @@ dotnet build "$PSScriptRoot\ThumbnailHandler\FCAD3DViewer.ThumbnailHandler.cspro
     -r win-x64 `
     -p:DebugType=none `
     -o $outDir
+if ($LASTEXITCODE) { throw "Viewer build failed" }
 
 $exePath = Join-Path $outDir "FCAD3DViewer.exe"
 Write-Host "`nBuilt: $exePath" -ForegroundColor Green

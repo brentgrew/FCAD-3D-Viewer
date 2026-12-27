@@ -18,7 +18,7 @@
     <Optimize>true</Optimize>
     <TieredPGO>true</TieredPGO>
     <PublishReadyToRun>true</PublishReadyToRun>
-    <DefaultItemExcludes>$(DefaultItemExcludes);ThumbnailHandler\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);ThumbnailHandler\**;tools\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

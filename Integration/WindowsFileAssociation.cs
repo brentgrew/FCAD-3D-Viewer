@@ -23,11 +23,24 @@ public static class WindowsFileAssociation
     private const uint SHCNE_ASSOCCHANGED = 0x08000000;
     private const uint SHCNF_IDLIST = 0x0000;
 
-    public static string GetExecutablePath()
+    public static string GetExecutablePath() => ViewerUpdater.StableExe;
+
+    internal static void UpdateHandlerPaths()
     {
-        return Environment.ProcessPath
-            ?? Process.GetCurrentProcess().MainModule?.FileName
-            ?? Path.Combine(AppContext.BaseDirectory, "FCAD3DViewer.exe");
+        // Update our COM servers only. Do not re-enable disabled file types or change defaults.
+        var path=Path.Combine(AppContext.BaseDirectory,"FCAD3DViewer.ThumbnailHandler.comhost.dll");
+        bool changed=false;
+        foreach(var id in new[]{ThumbnailClsid,PreviewClsid})
+        {
+            using var key=Registry.CurrentUser.OpenSubKey($@"Software\Classes\CLSID\{id}\InprocServer32",true);
+            if(key?.GetValue(null) is string old && !string.Equals(old,path,StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.GetFileName(old),Path.GetFileName(path),StringComparison.OrdinalIgnoreCase))
+            {
+                key.SetValue(null,path);
+                changed=true;
+            }
+        }
+        if(changed) NotifyShell();
     }
 
     public static string GetProgId(string extension)
@@ -106,7 +119,7 @@ public static class WindowsFileAssociation
         }
 
         // 3. Register COM Thumbnail Provider & Interactive Preview Pane Handler
-        string? exeDir = Path.GetDirectoryName(exePath);
+        string? exeDir = AppContext.BaseDirectory;
         string? comHostPath = exeDir is not null ? Path.Combine(exeDir, "FCAD3DViewer.ThumbnailHandler.comhost.dll") : null;
         bool hasThumbHandler = registerThumbnails && comHostPath is not null && File.Exists(comHostPath);
         if (hasThumbHandler)

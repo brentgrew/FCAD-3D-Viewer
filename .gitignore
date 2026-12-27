@@ -6,3 +6,21 @@ dist/
 *.user
 *.suo
 .vs/
+
+# Signing keys and encrypted backups (keep outside all repositories)
+*.p8
+*.p8.*
+*.pk8
+*.pkcs8
+*.pfx
+*.p12
+*.pem
+*.key
+*.snk
+*.jks
+*.keystore
+*.pvk
+*.private
+*.key.bak
+**/signing-backups/
+**/private-keys/

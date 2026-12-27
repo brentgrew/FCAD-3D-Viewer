@@ -34,10 +34,13 @@ internal static class Program
             }
         }
 
+        if (ViewerUpdater.Launch(args)) return 0;
         ApplicationConfiguration.Initialize();
 
         string? initialFile = args.Length > 0 && File.Exists(args[0]) ? args[0] : null;
-        Application.Run(new MainForm(initialFile));
+        using var main = new MainForm(initialFile);
+        main.Shown += (_, _) => { _ = Task.Run(ViewerUpdater.CheckAsync); };
+        Application.Run(main);
         return 0;
     }
 }
