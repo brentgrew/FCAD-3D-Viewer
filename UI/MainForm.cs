@@ -562,27 +562,94 @@ public sealed class MainForm : Form
 
     private void ShowShortcutsHelp()
     {
-        MessageBox.Show(this,
-            "Mouse Controls:\n" +
-            "  Left-Drag              Orbit camera\n" +
-            "  Right / Middle-Drag    Pan camera (or Shift + Left-Drag)\n" +
-            "  Scroll Wheel           Zoom in / out\n" +
-            "  Double-Click           Reset camera\n\n" +
-            "Keyboard Shortcuts:\n" +
-            "  Ctrl + O               Open file\n" +
-            "  Left / Right Arrow     Previous / Next model in folder\n" +
-            "  1 – 7                  Front / Back / Right / Left / Top / Bottom / Iso\n" +
-            "  R / Home               Reset view\n" +
-            "  W                      Cycle Solid / Wireframe Overlay / Wireframe\n" +
-            "  F                      Toggle Flat / Smooth shading\n" +
-            "  L / Shift + L          Cycle lighting preset / Toggle Lighting panel\n" +
-            "  G                      Toggle Ground Grid\n" +
-            "  B                      Toggle Bounding Box\n" +
-            "  O                      Toggle Orthographic / Perspective\n" +
-            "  Z                      Toggle Z-Up / Y-Up axis",
-            "FCAD 3D Viewer Controls & Shortcuts",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+        using var bold = new Font(Font, FontStyle.Bold);
+        using var help = new Form
+        {
+            Text = "FCAD 3D Viewer — Controls & Shortcuts",
+            StartPosition = FormStartPosition.CenterParent,
+            ShowInTaskbar = false, ShowIcon = false, MinimizeBox = false,
+            Font = Font, BackColor = SystemColors.Window, ForeColor = SystemColors.WindowText
+        };
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        var rows = new TableLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2, Padding = new Padding(16, 4, 16, 14)
+        };
+        rows.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        rows.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        rows.SuspendLayout();
+
+        void Section(string title)
+        {
+            var heading = new Label
+            {
+                Text = title, AutoSize = true, Font = bold, ForeColor = SystemColors.HotTrack,
+                Margin = new Padding(4, 12, 4, 6)
+            };
+            rows.Controls.Add(heading, 0, rows.RowCount++);
+            rows.SetColumnSpan(heading, 2);
+        }
+
+        void Shortcut(string keys, string action)
+        {
+            int row = rows.RowCount++;
+            rows.Controls.Add(new Label
+            {
+                Text = keys, Font = bold, AutoSize = true, Margin = new Padding(4, 4, 28, 4)
+            }, 0, row);
+            rows.Controls.Add(new Label
+            {
+                Text = action, AutoSize = true, Margin = new Padding(4)
+            }, 1, row);
+        }
+
+        Section("Mouse");
+        Shortcut("Left drag", "Orbit the model");
+        Shortcut("Right or middle drag", "Pan the view (also Shift + left drag)");
+        Shortcut("Scroll wheel", "Zoom in or out");
+        Shortcut("Double-click", "Reset the view");
+
+        Section("Files and navigation");
+        Shortcut("Ctrl + O", "Open a file");
+        Shortcut("← or Page Up", "Previous model in the folder");
+        Shortcut("→ or Page Down", "Next model in the folder");
+        Shortcut("R or Home", "Reset the view");
+        Shortcut("1 / 2 / 3 / 4", "Front / Back / Right / Left");
+        Shortcut("5 / 6 / 7", "Top / Bottom / Isometric");
+        Shortcut("F1", "Show these shortcuts");
+
+        Section("Display and lighting");
+        Shortcut("W", "Cycle solid, wireframe overlay and wireframe");
+        Shortcut("F", "Switch between flat and smooth shading");
+        Shortcut("L", "Next lighting preset");
+        Shortcut("Shift + L", "Show or hide the lighting panel");
+        Shortcut("G", "Show or hide the ground grid");
+        Shortcut("B", "Show or hide the bounding box");
+        Shortcut("O", "Switch between orthographic and perspective");
+        Shortcut("Z", "Switch between Z-up and Y-up");
+
+        rows.ResumeLayout(true);
+        scroll.Controls.Add(rows);
+        var footer = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom, AutoSize = true, BackColor = SystemColors.Control,
+            FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8)
+        };
+        var close = new Button
+        {
+            Text = "Close", AutoSize = true, DialogResult = DialogResult.OK, UseVisualStyleBackColor = true
+        };
+        footer.Controls.Add(close);
+        help.Controls.Add(scroll);
+        help.Controls.Add(footer);
+        help.AcceptButton = help.CancelButton = close;
+        var area = Screen.FromControl(this).WorkingArea;
+        var size = rows.GetPreferredSize(Size.Empty);
+        help.ClientSize = new Size(
+            Math.Min(size.Width + SystemInformation.VerticalScrollBarWidth, area.Width * 9 / 10),
+            Math.Min(size.Height + footer.PreferredSize.Height, area.Height * 9 / 10));
+        help.ShowDialog(this);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
